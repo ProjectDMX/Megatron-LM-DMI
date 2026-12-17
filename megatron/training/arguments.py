@@ -3594,4 +3594,19 @@ def _add_dmi_args(parser):
         '--dmi-d2h-window-debug', action='store_true', default=None,
         help='Log DMI window definitions and D2H decisions (default: off).',
     )
+    group.add_argument(
+        '--dmi-producer-large-blocks', type=int, default=None,
+        help='CUDA blocks for DMI producer copies larger than 32 MiB. '
+             'Omitted: DMI_PRODUCER_LARGE_BLOCKS, else the built-in block count.',
+    )
+    group.add_argument(
+        '--dmi-p2p-copy-threads', type=int, default=None,
+        help='Threads for the DMI staging-to-pageable record copy. '
+             'Omitted: DMI_P2P_COPY_THREADS, else 1.',
+    )
+    group.add_argument(
+        '--dmi-p2p-copy-parallel-min-bytes', type=int, default=None,
+        help='Smallest record copy split across --dmi-p2p-copy-threads. '
+             'Omitted: DMI_P2P_COPY_PARALLEL_MIN_BYTES, else 8 MiB.',
+    )
     return parser
