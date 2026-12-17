@@ -1347,6 +1347,10 @@ def validate_args(args, defaults={}):
            any([args.train_data_path, args.valid_data_path, args.test_data_path]) \
            <= 1, "A single data source must be provided in training mode, else None"
 
+    if args.dmi_validation_dataset_map_dir is not None:
+        assert args.multiple_validation_sets, \
+            "--dmi-validation-dataset-map-dir requires --multiple-validation-sets."
+
     if args.fim_data:
         extra_tokens = [
             args.fim_prefix_token,
@@ -3460,6 +3464,15 @@ def _add_dmi_args(parser):
         type=str,
         default=None,
         help='DMI model/run identifier. Auto-generated when omitted.',
+    )
+    group.add_argument(
+        '--dmi-validation-dataset-map-dir',
+        type=str,
+        default=None,
+        help=(
+            'Directory where global rank zero writes '
+            '<run-id>.validation_dataset_id_map.json for multiple validation sets.'
+        ),
     )
     group.add_argument(
         '--dmi-db-host',
