@@ -1974,7 +1974,6 @@ def _add_network_size_args(parser):
         "pipeline_dtype",
         "variable_seq_lengths",
         "batch_p2p_comm",
-        "batch_p2p_sync",
         "deallocate_pipeline_outputs",
         "cpu_offloading",
         "cpu_offloading_activations",
@@ -3424,6 +3423,31 @@ def _add_dmi_args(parser):
         help='DMI HookPointV1 hook selection name.',
     )
     group.add_argument(
+        '--dmi-hook-config', type=str, default=None,
+        help='Optional YAML with hook-scoped source_sampling configuration.',
+    )
+    for phase in ("train", "valid", "test"):
+        group.add_argument(
+            f'--dmi-{phase}-hook-selection', type=str, default=None,
+            help=(f'Replace DMI hook selection for {phase}; omitted inherits '
+                  '--dmi-hook-selection. Use none to disable selected tensor hooks.'),
+        )
+    group.add_argument(
+        '--dmi-layer-indices', type=int, nargs='+', default=None,
+        help='Capture only these unique zero-based global layers; requires --dmi-layer-stride 1. '
+             'Outputs without a layer retain their existing placement.',
+    )
+    group.add_argument(
+        '--dmi-layer-stride',
+        type=int,
+        default=1,
+        help=(
+            'Capture layer-based DMI hooks at global zero-based layers 0, K, 2*K, ...; '
+            'K must be positive. Default 1 captures every layer. '
+            'Outputs without a layer keep their existing placement.'
+        ),
+    )
+    group.add_argument(
         '--dmi-flush-every-n-train-iters',
         type=int,
         default=None,
@@ -3527,5 +3551,37 @@ def _add_dmi_args(parser):
         choices=['representative', 'all'],
         default=None,
         help='DMI emission policy across TP/EP/CP ranks.',
+    )
+    group.add_argument(
+        '--dmi-recurring-d2h-windows', action='store_true', default=None,
+        help='Opt in to recurring D2H windows for non-interleaved PP>1 (default: off).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-minimum-record-probe-retry-interval-occurrences',
+        type=int, default=None,
+        help='Occurrences between disabled-window minimum-record probes (default: 4).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-fallback-entry-threshold', type=int, default=None,
+        help='Batched window fallback, also used in validation/test: ready-entry threshold '
+             '(default: 1 = immediate; 0 uses ordinary drain thresholds).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-timing-revalidation-retry-interval-occurrences',
+        type=int, default=None,
+        help='Base occurrences between failed timing-revalidation probes (default: 4).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-capacity-flush-fallback-threshold', type=int, default=None,
+        help='Capacity-forced flush count before terminal window fallback (default: 3).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-capacity-flush-count-reset-interval-periods',
+        type=int, default=None,
+        help='Periods between capacity flushes that reset fallback evidence (default: 32).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-debug', action='store_true', default=None,
+        help='Log DMI window definitions and D2H decisions (default: off).',
     )
     return parser

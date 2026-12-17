@@ -277,7 +277,7 @@ class TopKRouter(Router):
         num_experts = routing_map.shape[1]
         valid_routes = selected_ids < num_experts
         gather_ids = selected_ids.masked_fill(~valid_routes, 0)
-        selected_weights = torch.gather(probs, dim=1, index=gather_ids)
+        selected_weights = torch.gather(probs.detach(), dim=1, index=gather_ids)
         selected_weights = selected_weights.masked_fill(~valid_routes, 0)
         output_shape = (int(seq_length), int(bsz), int(self.topk))
         selected_ids = selected_ids.view(output_shape).transpose(0, 1).contiguous()
@@ -306,13 +306,13 @@ class TopKRouter(Router):
         self,
         routing_map: torch.Tensor,
         valid_count: torch.Tensor,
-        seq_length: int,
-        bsz: int,
     ) -> torch.Tensor:
         from dmi_megatron_integration.hooks.megatron_router_summary import expert_token_count_from_routing_map
 
+        # DMI may slice the sequence before this preprocessor when SP is off.
+        seq_length, bsz, num_experts = routing_map.shape
         return expert_token_count_from_routing_map(
-            routing_map,
+            routing_map.reshape(seq_length * bsz, num_experts),
             valid_count,
             seq_length=seq_length,
             batch_size=bsz,
@@ -729,10 +729,8 @@ class TopKRouter(Router):
 
         if self.dmi_pre_drop_token_count is not None:
             self.dmi_pre_drop_token_count(
-                routing_map,
+                routing_map.view(seq_length, bsz, -1),
                 self.dmi_pre_drop_token_count.valid_count_fwd,
-                seq_length,
-                bsz,
             )
 
         # Apply token dropping to probs and routing_map.
@@ -748,10 +746,8 @@ class TopKRouter(Router):
 
         if self.dmi_post_drop_token_count is not None:
             self.dmi_post_drop_token_count(
-                routing_map,
+                routing_map.view(seq_length, bsz, -1),
                 self.dmi_post_drop_token_count.valid_count_fwd,
-                seq_length,
-                bsz,
             )
 
         # Apply each aux loss type and attach aux loss autograd function to probs

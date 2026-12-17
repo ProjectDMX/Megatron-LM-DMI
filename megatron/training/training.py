@@ -1900,6 +1900,7 @@ def _train_step_impl(
         from dmi_megatron_integration.schedule_runtime import (
             dmi_begin_attempt,
             dmi_finish_attempt,
+            dmi_prepare_d2h_windows,
         )
     save_dgrads_in_this_iteration = (args.save_dgrads_interval is not None and
                                      (iteration + 1) % args.save_dgrads_interval == 0)
@@ -1948,6 +1949,8 @@ def _train_step_impl(
         # Forward pass.
         if save_dgrads_in_this_iteration:
             enable_dgrad_logging(model, args.save)
+        if dmi_handle is not None:
+            dmi_prepare_d2h_windows(forward_backward_func, get_num_microbatches())
         losses_reduced = forward_backward_func(
             forward_step_func=forward_step_func,
             data_iterator=data_iterator,
@@ -2003,6 +2006,12 @@ def _train_step_impl(
         unwrapped_model = unwrap_model(model[0])
         unwrapped_model.cancel_gradients_last_layer(args.curr_iteration)
 
+    # Snapshot the model weights used by this iteration, even if the update
+    # subsequently skips. This is outside forward/backward CUDA graphs.
+    if dmi_handle is not None:
+        dmi_handle.emit_router_weights(model_state_iteration_id=int(iteration) + 1)
+        dmi_handle.emit_qk_weights(model_state_iteration_id=int(iteration) + 1)
+
     # Update parameters.
 
     timers('optimizer', log_level=1).start(barrier=args.barrier_with_L1_time)
@@ -2030,10 +2039,8 @@ def _train_step_impl(
     grad_norm = decode_reduced_stat(grad_norm_tensor)
     if args.log_num_zeros_in_grad:
         num_zeros_in_grad = reduce_max_stat_across_model_parallel_group(num_zeros_in_grad)
-    if dmi_handle is not None and update_successful:
-        dmi_handle.emit_router_weights(model_state_iteration_id=int(iteration) + 1)
     if dmi_handle is not None:
-        dmi_finish_attempt(1)
+        dmi_finish_attempt(1, weights_updated=bool(update_successful))
 
     # Vision momentum.
     if args.vision_pretraining and args.vision_pretraining_type == "dino":
@@ -2491,6 +2498,9 @@ def save_checkpoint_and_time(
     non_persistent_ckpt=False,
     train_data_iterator=None,
 ):
+    dmi_runtime = sys.modules.get('dmi_megatron_integration.schedule_runtime')
+    if dmi_runtime is not None:
+        dmi_runtime.dmi_interrupt_d2h_tail()
     args = get_args()
     timers = get_timers()
     energy_monitor = get_energy_monitor()
@@ -2866,6 +2876,9 @@ def train(
 
     if dmi_handle is not None:
         dmi_handle.emit_initial_router_weights(
+            model_state_iteration_id=int(iteration),
+        )
+        dmi_handle.emit_initial_qk_weights(
             model_state_iteration_id=int(iteration),
         )
 
