@@ -58,7 +58,15 @@ try:
         dmi_current_phase,
         dmi_record_current_microbatch_metadata,
     )
-except Exception:
+except ModuleNotFoundError as exc:
+    # Only a missing integration falls back; an installed one that lacks a hook is an error.
+    if exc.name not in {
+        "dmi_megatron_integration",
+        "dmi_megatron_integration.hooks",
+        "dmi_megatron_integration.schedule_runtime",
+    }:
+        raise
+
     def dmi_current_phase(default="train"):
         return default
 

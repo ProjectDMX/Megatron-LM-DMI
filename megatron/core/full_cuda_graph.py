@@ -20,7 +20,11 @@ try:
         dmi_force_eager_unit,
         dmi_prepare_full_iteration_replay,
     )
-except Exception:
+except ModuleNotFoundError as exc:
+    # Only a missing integration falls back; an installed one that lacks a hook is an error.
+    if exc.name not in {"dmi_megatron_integration", "dmi_megatron_integration.schedule_runtime"}:
+        raise
+
     def dmi_begin_cuda_graph_capture(
         *,
         warmup_enabled=True,
