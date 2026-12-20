@@ -1355,6 +1355,10 @@ def validate_args(args, defaults={}):
     if args.dmi_validation_dataset_map_dir is not None:
         assert args.multiple_validation_sets, \
             "--dmi-validation-dataset-map-dir requires --multiple-validation-sets."
+        assert getattr(args, "dmi_enable", None) or str(
+            os.getenv("DMI_ENABLE", "")
+        ).strip().lower() in ("1", "true", "yes", "on"), \
+            "--dmi-validation-dataset-map-dir requires DMI to be enabled (--dmi-enable or DMI_ENABLE)"
 
     if args.fim_data:
         extra_tokens = [

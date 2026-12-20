@@ -42,11 +42,30 @@ def test_validation_dataset_map_dir_requires_multiple_validation_sets(monkeypatc
 
 
 def test_validation_dataset_map_dir_with_multiple_validation_sets(monkeypatch):
+    monkeypatch.delenv("DMI_ENABLE", raising=False)
     args = _validated_args(
         monkeypatch,
         [
             "--dmi-validation-dataset-map-dir", "/tmp/maps",
-            "--multiple-validation-sets", "--full-validation",
+            "--multiple-validation-sets", "--full-validation", "--dmi-enable",
         ],
     )
+    assert args.dmi_validation_dataset_map_dir == "/tmp/maps"
+
+
+_MAP_WITH_VALIDATION_SETS = [
+    "--dmi-validation-dataset-map-dir", "/tmp/maps",
+    "--multiple-validation-sets", "--full-validation",
+]
+
+
+def test_validation_dataset_map_dir_requires_dmi(monkeypatch):
+    monkeypatch.delenv("DMI_ENABLE", raising=False)
+    with pytest.raises(AssertionError, match="requires DMI to be enabled"):
+        _validated_args(monkeypatch, _MAP_WITH_VALIDATION_SETS)
+
+
+def test_validation_dataset_map_dir_accepts_dmi_enable_environment(monkeypatch):
+    monkeypatch.setenv("DMI_ENABLE", "1")
+    args = _validated_args(monkeypatch, _MAP_WITH_VALIDATION_SETS)
     assert args.dmi_validation_dataset_map_dir == "/tmp/maps"
