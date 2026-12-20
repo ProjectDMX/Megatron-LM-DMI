@@ -124,6 +124,7 @@ class GPTModel(LanguageModule):
         self.dmi_vocab_logits = None
         self.dmi_vocab_logits_topk = None
         self.dmi_lm_per_token_loss = None
+        self.dmi_input_token_ids = None
 
         if hasattr(self.config, 'position_embedding_type'):
             self.position_embedding_type = self.config.position_embedding_type
@@ -314,6 +315,8 @@ class GPTModel(LanguageModule):
         if decoder_input is not None:
             pass
         elif self.pre_process:
+            if self.dmi_input_token_ids is not None:
+                self.dmi_input_token_ids(input_ids)
             if padding_mask is not None:
                 assert padding_mask.shape == input_ids.shape, (
                     f"padding_mask shape {padding_mask.shape} does not match "
