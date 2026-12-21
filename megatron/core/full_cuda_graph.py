@@ -2,6 +2,8 @@
 
 """Full iteration CUDA graph for training."""
 
+import atexit
+import gc
 import logging
 
 import torch
@@ -20,7 +22,11 @@ try:
         dmi_force_eager_unit,
         dmi_prepare_full_iteration_replay,
     )
-except Exception:
+except ModuleNotFoundError as exc:
+    # Only a missing integration falls back; an installed one that lacks a hook is an error.
+    if exc.name not in {"dmi_megatron_integration", "dmi_megatron_integration.schedule_runtime"}:
+        raise
+
     def dmi_begin_cuda_graph_capture(
         *,
         warmup_enabled=True,
@@ -148,6 +154,7 @@ class FullCudaGraphWrapper:
     cuda_graph = {'training': None, 'validation': None}
     result = {'training': None, 'validation': None}
     dmi_plans = {'training': None, 'validation': None}
+    _release_at_exit_registered = False
 
     def __init__(self, forward_backward_func, cuda_graph_warmup_steps=1):
         self.forward_backward_func = forward_backward_func
@@ -341,6 +348,7 @@ class FullCudaGraphWrapper:
             torch.distributed.barrier()
             assert FullCudaGraphWrapper.cuda_graph[training_str] is None
             FullCudaGraphWrapper.cuda_graph[training_str] = torch.cuda.CUDAGraph()
+            _register_graph_release_at_exit()
             for _, state in get_all_rng_states().items():
                 FullCudaGraphWrapper.cuda_graph[training_str].register_generator_state(state)
             torch.cuda.synchronize()
@@ -410,3 +418,33 @@ class FullCudaGraphWrapper:
     def next_iter(self, stage):
         """Increment current training/validation iteration."""
         FullCudaGraphWrapper.curr_iteration[stage] += 1
+
+    @classmethod
+    def reset_cuda_graph(cls, stage=None):
+        """Reset CUDA graph."""
+        captured = any(graph is not None for graph in cls.cuda_graph.values())
+        if captured:
+            torch.cuda.synchronize()
+        for graph_stage, graph in cls.cuda_graph.items():
+            if stage is not None and graph_stage != stage:
+                continue
+            if graph is not None:
+                graph.reset()
+                cls.cuda_graph[graph_stage] = None
+            cls.result[graph_stage] = None
+            cls.curr_iteration[graph_stage] = 0
+            cls.dmi_plans[graph_stage] = None
+        if captured:
+            gc.collect()
+
+
+def _register_graph_release_at_exit():
+    """Release the full-iteration graphs at exit, before the process groups are destroyed.
+
+    A captured graph keeps its communicators alive, so destroying a process group while the
+    graph still exists waits for it forever.
+    """
+    if FullCudaGraphWrapper._release_at_exit_registered:
+        return
+    atexit.register(FullCudaGraphWrapper.reset_cuda_graph)
+    FullCudaGraphWrapper._release_at_exit_registered = True

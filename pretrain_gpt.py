@@ -55,9 +55,21 @@ try:
     from dmi_megatron_integration.hooks.selection import parse_hook_selection
     from dmi_megatron_integration.schedule_runtime import (
         dmi_enter_current_scope,
+        dmi_current_phase,
         dmi_record_current_microbatch_metadata,
     )
-except Exception:
+except ModuleNotFoundError as exc:
+    # Only a missing integration falls back; an installed one that lacks a hook is an error.
+    if exc.name not in {
+        "dmi_megatron_integration",
+        "dmi_megatron_integration.hooks",
+        "dmi_megatron_integration.schedule_runtime",
+    }:
+        raise
+
+    def dmi_current_phase(default="train"):
+        return default
+
     def parse_hook_selection(selection, *, default="router-summary"):
         selected = {part.strip() for part in str(selection if selection is not None else default).split(",")}
         if "" in selected:
@@ -104,6 +116,10 @@ def _dmi_selected_hooks(args) -> set[str]:
     selection = getattr(args, "dmi_hook_selection", None)
     if selection is None:
         selection = os.getenv("DMI_HOOK_SELECTION", "router-summary")
+    phase = dmi_current_phase(default="train")
+    override = getattr(args, f"dmi_{phase}_hook_selection", None)
+    if override is not None:
+        selection = override
     return parse_hook_selection(selection)
 
 
@@ -413,6 +429,9 @@ def core_gpt_dataset_config_from_args(args):
         "reset_attention_mask": args.reset_attention_mask,
         "eod_mask_loss": args.eod_mask_loss,
         "create_attention_mask": args.create_attention_mask_in_dataloader,
+        "drop_last_partial_validation_sequence": not getattr(
+            args, "keep_last_partial_validation_sequence", False
+        ),
         "object_storage_cache_path": args.object_storage_cache_path,
         "mid_level_dataset_surplus": args.mid_level_dataset_surplus,
         "allow_ambiguous_pad_tokens": args.allow_ambiguous_pad_tokens,

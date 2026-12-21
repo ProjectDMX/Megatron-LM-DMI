@@ -111,6 +111,11 @@ def parse_args(extra_args_provider=None, ignore_unknown_args=False):
         args = load_yaml(args.yaml_cfg)
 
 
+    # Resolve YAML observation dependencies before training's DMI enable gates.
+    if getattr(args, 'dmi_signal_config', None) or os.getenv('DMI_SIGNAL_CONFIG'):
+        from dmi_megatron_integration.signals.capture import configure_signal_capture_args
+        configure_signal_capture_args(args)
+
     # Args from environment
     args.rank = int(os.getenv('RANK', '0'))
     args.world_size = int(os.getenv("WORLD_SIZE", '1'))
@@ -1347,6 +1352,14 @@ def validate_args(args, defaults={}):
            any([args.train_data_path, args.valid_data_path, args.test_data_path]) \
            <= 1, "A single data source must be provided in training mode, else None"
 
+    if args.dmi_validation_dataset_map_dir is not None:
+        assert args.multiple_validation_sets, \
+            "--dmi-validation-dataset-map-dir requires --multiple-validation-sets."
+        assert getattr(args, "dmi_enable", None) or str(
+            os.getenv("DMI_ENABLE", "")
+        ).strip().lower() in ("1", "true", "yes", "on"), \
+            "--dmi-validation-dataset-map-dir requires DMI to be enabled (--dmi-enable or DMI_ENABLE)"
+
     if args.fim_data:
         extra_tokens = [
             args.fim_prefix_token,
@@ -1970,7 +1983,6 @@ def _add_network_size_args(parser):
         "pipeline_dtype",
         "variable_seq_lengths",
         "batch_p2p_comm",
-        "batch_p2p_sync",
         "deallocate_pipeline_outputs",
         "cpu_offloading",
         "cpu_offloading_activations",
@@ -2912,6 +2924,9 @@ def _add_data_args(parser):
     group.add_argument('--no-create-attention-mask-in-dataloader', action='store_false',
                        help='If set, do not create attention_masks in dataloader.',
                        dest='create_attention_mask_in_dataloader')
+    group.add_argument('--keep-last-partial-validation-sequence', action='store_true',
+                       help='Keep and pad the last partial validation sequence instead of '
+                       'dropping it.')
     group.add_argument('--num-dataset-builder-threads', type=int, default=1,
                        help='Number of parallel threads per rank for dataset builder')
     group.add_argument('--object-storage-cache-path', type=str, default=None,
@@ -3417,6 +3432,36 @@ def _add_dmi_args(parser):
         help='DMI HookPointV1 hook selection name.',
     )
     group.add_argument(
+        '--dmi-hook-config', type=str, default=None,
+        help='Optional YAML with hook-scoped source_sampling configuration.',
+    )
+    group.add_argument(
+        '--dmi-signal-config', type=str, default=None,
+        help='Signal YAML whose input dependencies automatically enable DMI capture hooks. '
+             'Explicit hook selections are added; training parameters and sampling remain separate.',
+    )
+    for phase in ("train", "valid", "test"):
+        group.add_argument(
+            f'--dmi-{phase}-hook-selection', type=str, default=None,
+            help=(f'Replace DMI hook selection for {phase}; omitted inherits '
+                  '--dmi-hook-selection. Use none to disable selected tensor hooks.'),
+        )
+    group.add_argument(
+        '--dmi-layer-indices', type=int, nargs='+', default=None,
+        help='Capture only these unique zero-based global layers; requires --dmi-layer-stride 1. '
+             'Outputs without a layer retain their existing placement.',
+    )
+    group.add_argument(
+        '--dmi-layer-stride',
+        type=int,
+        default=1,
+        help=(
+            'Capture layer-based DMI hooks at global zero-based layers 0, K, 2*K, ...; '
+            'K must be positive. Default 1 captures every layer. '
+            'Outputs without a layer keep their existing placement.'
+        ),
+    )
+    group.add_argument(
         '--dmi-flush-every-n-train-iters',
         type=int,
         default=None,
@@ -3457,6 +3502,15 @@ def _add_dmi_args(parser):
         type=str,
         default=None,
         help='DMI model/run identifier. Auto-generated when omitted.',
+    )
+    group.add_argument(
+        '--dmi-validation-dataset-map-dir',
+        type=str,
+        default=None,
+        help=(
+            'Directory where global rank zero writes '
+            '<run-id>.validation_dataset_id_map.json for multiple validation sets.'
+        ),
     )
     group.add_argument(
         '--dmi-db-host',
@@ -3511,5 +3565,52 @@ def _add_dmi_args(parser):
         choices=['representative', 'all'],
         default=None,
         help='DMI emission policy across TP/EP/CP ranks.',
+    )
+    group.add_argument(
+        '--dmi-recurring-d2h-windows', action='store_true', default=None,
+        help='Opt in to recurring D2H windows for non-interleaved PP>1 (default: off).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-minimum-record-probe-retry-interval-occurrences',
+        type=int, default=None,
+        help='Occurrences between disabled-window minimum-record probes (default: 4).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-fallback-entry-threshold', type=int, default=None,
+        help='Batched window fallback, also used in validation/test: ready-entry threshold '
+             '(default: 1 = immediate; 0 uses ordinary drain thresholds).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-timing-revalidation-retry-interval-occurrences',
+        type=int, default=None,
+        help='Base occurrences between failed timing-revalidation probes (default: 4).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-capacity-flush-fallback-threshold', type=int, default=None,
+        help='Capacity-forced flush count before terminal window fallback (default: 3).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-capacity-flush-count-reset-interval-periods',
+        type=int, default=None,
+        help='Periods between capacity flushes that reset fallback evidence (default: 32).',
+    )
+    group.add_argument(
+        '--dmi-d2h-window-debug', action='store_true', default=None,
+        help='Log DMI window definitions and D2H decisions (default: off).',
+    )
+    group.add_argument(
+        '--dmi-producer-large-blocks', type=int, default=None,
+        help='CUDA blocks for DMI producer copies larger than 32 MiB. '
+             'Omitted: DMI_PRODUCER_LARGE_BLOCKS, else the built-in block count.',
+    )
+    group.add_argument(
+        '--dmi-p2p-copy-threads', type=int, default=None,
+        help='Threads for the DMI staging-to-pageable record copy. '
+             'Omitted: DMI_P2P_COPY_THREADS, else 1.',
+    )
+    group.add_argument(
+        '--dmi-p2p-copy-parallel-min-bytes', type=int, default=None,
+        help='Smallest record copy split across --dmi-p2p-copy-threads. '
+             'Omitted: DMI_P2P_COPY_PARALLEL_MIN_BYTES, else 8 MiB.',
     )
     return parser
