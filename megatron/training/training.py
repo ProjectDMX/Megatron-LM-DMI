@@ -3139,6 +3139,10 @@ def train(
 
         # Completely skip iteration if needed.
         if (iteration + 1) in args.iterations_to_skip:
+            if dmi_handle is not None:
+                from dmi_megatron_integration.schedule_runtime import dmi_skip_iteration
+
+                dmi_skip_iteration(int(iteration) + 1)
             # Dummy train_step to fast forward train_data_iterator.
             dummy_train_step(train_data_iterator)
             if iteration == start_iteration:
