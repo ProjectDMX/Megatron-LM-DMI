@@ -481,6 +481,9 @@ def core_gpt_dataset_config_from_args(args):
             raise RuntimeError("DMI dynamic mixture requires --sft")
         if int(args.data_parallel_size) != 1:
             raise RuntimeError("the first DMI dynamic mixture path requires DP=1")
+        if getattr(args, "iterations_to_skip", None):
+            # The mixture controller waits for every step's accepted loss.
+            raise RuntimeError("DMI dynamic mixture does not support --iterations-to-skip")
         required_dynamic = {
             "--dmi-dynamic-mixture-run-id": data_args["dmi_dynamic_mixture_run_id"],
             "--dmi-dynamic-mixture-window-iters": data_args[

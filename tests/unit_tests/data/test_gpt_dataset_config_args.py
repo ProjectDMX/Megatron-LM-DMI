@@ -3,6 +3,8 @@
 import argparse
 from types import SimpleNamespace
 
+import pytest
+
 import pretrain_gpt
 from megatron.training.arguments import _add_data_args
 
@@ -73,3 +75,22 @@ def test_keep_last_partial_validation_sequence_config_mapping(monkeypatch):
 
     assert default_config.drop_last_partial_validation_sequence is True
     assert retained_config.drop_last_partial_validation_sequence is False
+
+
+def test_dynamic_mixture_refuses_skipped_iterations(monkeypatch):
+    monkeypatch.setattr(pretrain_gpt, "build_tokenizer", lambda args: SimpleNamespace(vocab_size=128))
+    monkeypatch.setattr(pretrain_gpt, "get_blend_and_blend_per_split", lambda args: (None, None))
+
+    def dynamic_mixture_args(iterations_to_skip):
+        args = _dataset_args(keep_last_partial_validation_sequence=False)
+        args.sft = True
+        args.dmi_dynamic_mixture_control_url = "http://127.0.0.1:1"
+        args.dmi_dynamic_mixture_run_id = "run"
+        args.dmi_dynamic_mixture_window_iters = 2
+        args.iterations_to_skip = iterations_to_skip
+        return args
+
+    config = pretrain_gpt.core_gpt_dataset_config_from_args(dynamic_mixture_args([]))
+    assert config.dmi_dynamic_mixture_control_url == "http://127.0.0.1:1"
+    with pytest.raises(RuntimeError, match="--iterations-to-skip"):
+        pretrain_gpt.core_gpt_dataset_config_from_args(dynamic_mixture_args([2]))
